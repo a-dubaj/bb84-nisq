@@ -1,8 +1,13 @@
 PY ?= python
 DELAYS ?= 0 25 50 100 150 200
 FRACS  ?= 0.1 0.2 0.3 0.5 0.75
+SEED   ?= 42
 
-.PHONY: install test sim-ideal sim-noisy ibm analyze paper paper-ieee digest all clean
+IBM_BACKEND ?= ibm_fez
+# same settings as the first hardware runs (2026-12-06): 20 qubits x 100 circuits x 1 shot
+IBM_OPTS ?= --qubits 20 --circuits 100 --shots 1 --backend $(IBM_BACKEND) --seed $(SEED)
+
+.PHONY: install test sim-ideal sim-noisy ibm ibm-eve analyze paper paper-ieee digest all clean
 
 install:
 	$(PY) -m pip install -r requirements.txt
@@ -11,14 +16,17 @@ test:
 	$(PY) -m pytest -q tests
 
 sim-ideal:
-	$(PY) code/bb84.py --mode ideal --eve-frac 0 1
+	$(PY) code/bb84.py --mode ideal --eve-frac 0 1 --seed $(SEED)
 
 sim-noisy:
-	$(PY) code/bb84.py --mode fake --delay-us $(DELAYS) --eve-frac 0 1
-	$(PY) code/bb84.py --mode fake --eve-frac $(FRACS)
+	$(PY) code/bb84.py --mode fake --delay-us $(DELAYS) --eve-frac 0 1 --seed $(SEED)
+	$(PY) code/bb84.py --mode fake --eve-frac $(FRACS) --seed $(SEED)
 
-ibm:
-	$(PY) code/bb84.py --mode ibm --delay-us 0 50 100 200 --eve-frac 0 1
+ibm:          # QBER vs delay, with and without Eve
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --eve-frac 0 1
+
+ibm-eve:      # partial interception sweep at tau = 0
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --eve-frac $(FRACS)
 
 analyze:
 	$(PY) code/analyze.py
@@ -38,5 +46,5 @@ digest:       # 2-page IEEE-Magnetics/TMRC-style digest (self-contained)
 all: sim-ideal sim-noisy analyze paper
 
 clean:
-	rm -f data/*.csv paper/figures/*.pdf paper/figures/*.png paper/figures/*.csv
+	rm -f paper/figures/*.pdf paper/figures/*.png paper/figures/*.csv
 	cd paper && rm -f *.aux *.log *.bbl *.blg *.out main.pdf main_ieee.pdf digest.pdf
