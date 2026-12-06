@@ -57,3 +57,34 @@ def test_sifting_keeps_about_half(ideal):
     _, n = sifted_qber(rows)
     total = len(rows)
     assert abs(n / total - 0.5) < 0.1
+
+
+def test_dynamical_decoupling_inserts_x_pulses_in_channel_delay():
+    """With --dd xx the channel delay must be split by exactly two X pulses on that qubit."""
+    from qiskit import transpile
+    from qiskit.transpiler import PassManager
+    from qiskit.transpiler.passes import ALAPScheduleAnalysis, PadDynamicalDecoupling
+    from bb84 import DD_SEQUENCES
+
+    backend, _ = get_backend("fake", "fake_fez")
+    one = np.array([0]); zero = np.array([0]); x_basis = np.array([1])
+    qc = bb84_circuit(one, x_basis, zero, np.array([False]), zero, delay_us=50)
+    isa = transpile(qc, backend, optimization_level=1, seed_transpiler=1)
+    pm = PassManager([ALAPScheduleAnalysis(target=backend.target),
+                      PadDynamicalDecoupling(target=backend.target, dd_sequence=DD_SEQUENCES["xx"])])
+    out = pm.run(isa)
+    q = isa.layout.final_index_layout()[0]
+    ops = [i.operation.name for i in out.data
+           if i.operation.name in ("x", "delay") and out.find_bit(i.qubits[0]).index == q]
+    assert ops.count("x") == 2
+    assert ops[:5] == ["delay", "x", "delay", "x", "delay"]
+
+
+def test_physical_qubits_are_recorded_with_dd_and_sparse_layout():
+    """Regression: with --dd the recorded physical qubits must be the real (sparse) ones."""
+    from bb84 import sparse_layout
+    backend, _ = get_backend("fake", "fake_fez")
+    lay = sparse_layout(backend, 3)
+    rows = run_config(backend, "fake", n_qubits=3, n_circuits=1, eve_frac=0.0, delay_us=1.0,
+                      rng=np.random.default_rng(0), shots=1, dd="xx", layout=lay)
+    assert sorted({r["physical_qubit"] for r in rows}) == sorted(lay)

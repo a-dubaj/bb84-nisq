@@ -13,6 +13,7 @@ Figures
   fig5_per_qubit      per-physical-qubit QBER vs T1 and T2
   fig6_key_rate       asymptotic secret-key fraction r = 1 - 2 h(QBER)
   fig7_pred_vs_meas   QBER predicted from calibration vs measured (per qubit / delay / basis)
+  fig8_dd             variants outside the main session: DD (none/xx/x4), layout (dense/sparse)
 
 Style: standard physics-journal figures (Computer Modern fonts, inward ticks,
 single-column width). Backends differ by colour AND marker; Eve = open markers.
@@ -28,8 +29,11 @@ import matplotlib.pyplot as plt
 _ap = argparse.ArgumentParser()
 _ap.add_argument("--data", default="data")
 _ap.add_argument("--figures", default="paper/figures")
+_ap.add_argument("--main-seed", type=int, default=42,
+                 help="seed of the main session used for figures 1-7 (default 42)")
 _args, _ = _ap.parse_known_args()
 DATA = _args.data
+MAIN_SEED = _args.main_seed
 FIG = _args.figures
 os.makedirs(FIG, exist_ok=True)
 
@@ -64,13 +68,35 @@ plt.rcParams.update({
 })
 
 # ---------------------------------------------------------------- helpers
+LEGACY_CAL_TIME = "1970-01-01T00:00:00+00:00"
+
+
+def _cal_time_from_name(path):
+    """calibration_<device>_<YYYY-MM-DDTHH-MM>.csv -> ISO time; legacy name -> 1970."""
+    import re
+    mt = re.search(r"_(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})(?:-(\d{2}))?\.csv$", path)
+    if not mt:
+        return LEGACY_CAL_TIME
+    d, hh, mm, ss = mt.groups()
+    return f"{d}T{hh}:{mm}:{ss or '00'}+00:00"
+
+
 def load():
     df = pd.read_csv(os.path.join(DATA, "rounds.csv"))
+    for col, default in (("dd", "none"), ("layout", "auto"), ("seed", 42), ("shot", 0)):
+        if col not in df.columns:
+            df[col] = default
+        df[col] = df[col].fillna(default)
     df = df[df.alice_basis == df.bob_basis].copy()          # sifting
     df["err"] = (df.alice_bit != df.bob_bit).astype(int)
-    cal = [pd.read_csv(p) for p in glob.glob(os.path.join(DATA, "calibration_*.csv"))]
-    cal = pd.concat(cal) if cal else pd.DataFrame(
-        columns=["device", "qubit", "t1_us", "t2_us", "readout_error"])
+    cals = []
+    for p in sorted(glob.glob(os.path.join(DATA, "calibration_*.csv"))):
+        c = pd.read_csv(p)
+        if "cal_time" not in c.columns:
+            c["cal_time"] = _cal_time_from_name(p)
+        cals.append(c)
+    cal = pd.concat(cals) if cals else pd.DataFrame(
+        columns=["device", "qubit", "cal_time", "t1_us", "t2_us", "readout_error"])
     return df, cal
 
 
@@ -97,7 +123,23 @@ def add_model(df, cal):
     """Expected error per sifted round from the simple decoherence model:
        Z basis: p = bit * (1 - exp(-tau/T1));  X basis: p = (1 - exp(-tau/T2)) / 2
        e = ro + (1 - 2 ro) p;  intercepted round: e + (1 - 2e)/4."""
-    m = df.merge(cal, left_on=["device", "physical_qubit"], right_on=["device", "qubit"], how="left")
+    # each round gets the latest calibration taken at or before its run time
+    left = df.copy()
+    left["_t"] = pd.to_datetime(left["timestamp"], utc=True)
+    left["_i"] = np.arange(len(left))
+    right = cal.rename(columns={"qubit": "physical_qubit"}).copy()
+    right["_t"] = pd.to_datetime(right["cal_time"], utc=True)
+    if len(right):
+        L, R = left.sort_values("_t"), right.drop(columns="cal_time").sort_values("_t")
+        m = pd.merge_asof(L, R, on="_t", by=["device", "physical_qubit"], direction="backward")
+        miss = m.t1_us.isna() & m.device.isin(R.device.unique())
+        if miss.any():   # no calibration taken before the run: use the nearest one instead
+            near = pd.merge_asof(L, R, on="_t", by=["device", "physical_qubit"], direction="nearest")
+            for c in ("t1_us", "t2_us", "readout_error"):
+                m.loc[miss, c] = near.loc[miss, c].values
+        m = m.sort_values("_i").reset_index(drop=True)
+    else:
+        m = left.assign(t1_us=np.nan, t2_us=np.nan, readout_error=np.nan)
     for c in ("t1_us", "t2_us", "readout_error"):
         m[c] = pd.to_numeric(m[c], errors="coerce")
     tau = m.delay_us.to_numpy(dtype=float)
@@ -340,6 +382,54 @@ def fig7_pred_vs_meas(m):
     save(fig, "fig7_pred_vs_meas")
 
 
+def fig8_dd(m):
+    """X-basis QBER vs delay for the variants measured outside the main session:
+    qubit layout (dense / sparse) x dynamical decoupling (none / xx / x4).
+    Grey band: X-basis model from the reported (Hahn-echo) T2."""
+    d = m[(m.eve_frac == 0) & (m.seed != MAIN_SEED) & (m["mode"] != "ideal")]
+    if (d["mode"] == "ibm").any():
+        d = d[d["mode"] == "ibm"]
+    if d.empty:
+        return
+    d = d.assign(variant=d.layout.map({"auto": "dense", "sparse": "sparse"}) + ", " +
+                 d.dd.map({"none": "no DD", "xx": "DD (XX)", "x4": "DD (X4)"}))
+    order = ["dense, no DD", "dense, DD (XX)", "dense, DD (X4)", "sparse, no DD", "sparse, DD (XX)",
+             "sparse, DD (X4)"]
+    variants = [v for v in order if v in set(d.variant)]
+    if len(variants) < 2:
+        return
+    style = {"dense, no DD": ("#1f77b4", "o", True), "dense, DD (XX)": ("#1f77b4", "s", False),
+             "dense, DD (X4)": ("#1f77b4", "D", False), "sparse, no DD": ("#d62728", "o", True),
+             "sparse, DD (XX)": ("#d62728", "s", False), "sparse, DD (X4)": ("#d62728", "D", False)}
+    fig, ax = plt.subplots(figsize=(COL, 2.6))
+    x = d[d.alice_basis == 1]
+    ref = agg_delay(x)
+    ax.plot(ref.delay_us, ref.model, color="0.4", lw=3.5, alpha=0.25, zorder=0,
+            label=r"model, reported $T_2$")
+    for v in variants:
+        c, mk, filled = style[v]
+        t = agg_delay(x[x.variant == v])
+        ax.errorbar(t.delay_us, t.qber, yerr=t.se, fmt=mk, ls="-" if filled else "--", lw=0.8, ms=4,
+                    color=c, mfc=c if filled else "white", mec=c, mew=0.8, elinewidth=0.6, label=v)
+    threshold(ax, label=False)
+    ax.axhline(0.5, color="0.6", lw=0.6, ls=":", zorder=0)
+    ax.set_xlabel(r"Idle delay $\tau$ ($\mu$s)")
+    ax.set_ylabel(r"QBER, X basis (%)")
+    pct(ax)
+    ax.set_ylim(0, 0.6)
+    ax.legend(loc="lower right", fontsize=6.5)
+    save(fig, "fig8_dd")
+    tab = (d.groupby(["variant", "alice_basis", "delay_us"])
+             .agg(qber=("err", "mean"), n=("err", "size"), model=("model", "mean")).reset_index())
+    tab["se"] = np.sqrt(tab.qber * (1 - tab.qber) / tab.n)
+    tab.to_csv(os.path.join(FIG, "variants.csv"), index=False)
+    for v in variants:
+        g = x[(x.variant == v) & (x.delay_us > 0)].groupby(["physical_qubit", "delay_us"]).agg(
+            q=("err", "mean"), p=("model", "mean"))
+        if len(g) > 2:
+            print(f"  fig8 [{v}] X basis: r(pred, meas) = {np.corrcoef(g.p, g.q)[0, 1]:.2f}")
+
+
 def fig6_key_rate(m):
     d = m[(m["mode"] != "ideal") & (m.eve_frac == 0)]
     if d.delay_us.nunique() < 2:
@@ -358,8 +448,12 @@ def fig6_key_rate(m):
 
 
 if __name__ == "__main__":
-    df, cal = load()
-    m = add_model(df, cal)
+    df_all, cal = load()
+    m_all = add_model(df_all, cal)
+    # figures 1-7: the main session (seed 42): dense layout, no dynamical decoupling
+    main = (df_all.dd == "none") & (df_all.layout == "auto") & (df_all.seed == MAIN_SEED)
+    df = df_all[main]
+    m = m_all[(m_all.dd == "none") & (m_all.layout == "auto") & (m_all.seed == MAIN_SEED)]
     fig1_summary(df)
     fig2_qber_vs_delay(m)
     fig3_basis_split(m)
@@ -368,3 +462,4 @@ if __name__ == "__main__":
     fig5_per_qubit_col(m)
     fig6_key_rate(m)
     fig7_pred_vs_meas(m)
+    fig8_dd(m_all)
