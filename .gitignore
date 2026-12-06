@@ -21,3 +21,9 @@ __pycache__/
 # IBM credentials - never commit
 qiskit-ibm.json
 .env
+
+# test runs and local leftovers
+data_test/
+*.zip
+*.bak
+apikey*.json

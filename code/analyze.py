@@ -12,6 +12,7 @@ Figures
   fig4_eve_fraction   QBER vs fraction of intercepted rounds (detectability)
   fig5_per_qubit      per-physical-qubit QBER vs T1 and T2
   fig6_key_rate       asymptotic secret-key fraction r = 1 - 2 h(QBER)
+  fig7_pred_vs_meas   QBER predicted from calibration vs measured (per qubit / delay / basis)
 
 Style: standard physics-journal figures (Computer Modern fonts, inward ticks,
 single-column width). Backends differ by colour AND marker; Eve = open markers.
@@ -185,38 +186,55 @@ def fig3_basis_split(m):
         for basis in (0, 1):
             c, mk, name = BASIS[basis]
             t = agg_delay(g[g.alice_basis == basis])
-            ax.plot(t.delay_us, t.model, color=c, lw=0.8, ls="-" if mode == "fake" else "--", zorder=1)
+            primary = (not multi) or mode == "ibm"
+            ax.plot(t.delay_us, t.model, color=c, lw=0.8, ls="--" if primary else ":", zorder=1)
             ax.errorbar(t.delay_us, t.qber, yerr=t.se, fmt=mk, color=c, ms=4, elinewidth=0.7,
-                        mfc=c if mode == "fake" else "white", mec=c, mew=0.8, zorder=2,
+                        mfc=c if primary else "white", mec=c, mew=0.8, zorder=2,
                         label=f"{name}{' (' + LABELS[mode] + ')' if multi else ''}")
     threshold(ax, label=False)
     ax.set_xlabel(r"Idle delay $\tau$ ($\mu$s)")
     ax.set_ylabel(r"QBER (%)")
     pct(ax)
     ax.set_ylim(0, None)
-    ax.legend(loc="upper left")
+    from matplotlib.lines import Line2D
+    h, l = ax.get_legend_handles_labels()
+    h.append(Line2D([], [], color="0.3", lw=0.8, ls="--")); l.append("$T_1$/$T_2$ model")
+    ax.legend(h, l, loc="lower right")
     save(fig, "fig3_basis_split")
 
 
 def fig4_eve_fraction(m):
+    """QBER vs intercepted fraction f. Thin dotted: ideal theory e0 + (1-2e0) f/4.
+    Solid: weighted linear fit to the measured points (if >= 3 values of f);
+    f_max (QBER = 11%) is taken from the fit when available, otherwise from theory."""
     d = m[(m.delay_us == 0)]
     if d.eve_frac.nunique() < 3:
         return
     fig, ax = plt.subplots(figsize=(COL, 2.5))
     f = np.linspace(0, 1, 101)
-    for mode, g in d.groupby("mode"):
+    fits = {}
+    for k, (mode, g) in enumerate(d.groupby("mode")):
         c = COLORS[mode]
         t = g.groupby("eve_frac").agg(qber=("err", "mean"), n=("err", "size")).reset_index()
         t["se"] = np.sqrt(t.qber * (1 - t.qber) / t.n)
         e0 = t.loc[t.eve_frac == 0, "qber"].iloc[0] if (t.eve_frac == 0).any() else 0
-        ax.plot(f, e0 + (1 - 2 * e0) * f / 4, color=c, lw=0.8, zorder=1)
+        ax.plot(f, e0 + (1 - 2 * e0) * f / 4, color=c, lw=0.7, ls=":", zorder=1)
+        if len(t) >= 3:
+            w = t.n / np.maximum(t.qber * (1 - t.qber), 1e-3)
+            A = np.vstack([np.ones(len(t)), t.eve_frac]).T
+            cov = np.linalg.inv(A.T @ (A * w.values[:, None]))
+            b0, b1 = cov @ (A.T @ (w.values * t.qber.values))
+            fits[mode] = (b0, b1, np.sqrt(cov[1, 1]))
+            ax.plot(f, b0 + b1 * f, color=c, lw=0.9, zorder=1)
+            fmax = (THRESH - b0) / b1
+        else:
+            fmax = (THRESH - e0) / ((1 - 2 * e0) / 4)
         ax.errorbar(t.eve_frac, t.qber, yerr=t.se, fmt=MARKERS[mode], color=c, ms=4,
                     elinewidth=0.7, mec=c, zorder=2, label=LABELS[mode])
-        fmax = (THRESH - e0) / ((1 - 2 * e0) / 4)
         if 0 < fmax < 1:
-            ax.axvline(fmax, color=c, lw=0.6, ls=":", zorder=0)
-            ax.text(fmax + 0.01, 0.012, f"$f_{{\\max}}={fmax:.2f}$", fontsize=7, color=c, rotation=90,
-                    va="bottom", ha="left")
+            ax.axvline(fmax, color=c, lw=0.6, ls="--", zorder=0)
+            ax.text(fmax + 0.012, 0.012 + 0.10 * k, f"$f_{{\\max}}={fmax:.2f}$",
+                    fontsize=7, color=c, rotation=90, va="bottom", ha="left")
     threshold(ax, label=False)
     ax.set_xlabel(r"Intercepted fraction $f$")
     ax.set_ylabel(r"QBER (%)")
@@ -224,6 +242,9 @@ def fig4_eve_fraction(m):
     ax.set_xlim(0, 1.02); ax.set_ylim(0, 0.32)
     ax.legend(loc="lower right")
     save(fig, "fig4_eve_fraction")
+    for mode, (b0, b1, sb1) in fits.items():
+        print(f"  fig4 fit [{mode}]: QBER = {b0:.4f} + {b1:.4f}(+-{sb1:.4f}) f ; "
+              f"theory slope {(1 - 2 * b0) / 4:.4f} ; f_max = {(THRESH - b0) / b1:.3f}")
 
 
 def fig5_per_qubit(m):
@@ -286,6 +307,39 @@ def fig5_per_qubit_col(m):
     save(fig, "fig5_per_qubit_col")
 
 
+def fig7_pred_vs_meas(m):
+    """Calibration-model prediction vs measured QBER, per physical qubit, delay and basis.
+    Light markers: individual (qubit, tau) cells; dark markers: binned means."""
+    d = m[(m["mode"] != "ideal") & (m.eve_frac == 0) & (m.delay_us > 0) & m.t1_us.notna()]
+    if d.empty:
+        return
+    fig, ax = plt.subplots(figsize=(COL, 3.0))
+    ax.plot([0, 0.6], [0, 0.6], color="0.3", lw=0.7, ls="--", zorder=0, label="perfect prediction")
+    bins = np.linspace(0, 0.6, 7)
+    for basis in (0, 1):
+        c, mk, name = BASIS[basis]
+        g = d[d.alice_basis == basis].groupby(["physical_qubit", "delay_us"]).agg(
+            meas=("err", "mean"), pred=("model", "mean"), n=("err", "size")).reset_index()
+        ax.plot(g.pred, g.meas, mk, color=c, ms=3, alpha=0.25, mew=0, zorder=1)
+        g["bin"] = pd.cut(g.pred, bins)
+        b = g.groupby("bin", observed=True).apply(
+            lambda x: pd.Series({"pred": np.average(x.pred, weights=x.n),
+                                 "meas": np.average(x.meas, weights=x.n), "n": x.n.sum()}),
+            include_groups=False).dropna()
+        se = np.sqrt(b.meas * (1 - b.meas) / b.n)
+        ax.errorbar(b.pred, b.meas, yerr=se, fmt=mk, color=c, ms=5, mec="black", mew=0.5,
+                    elinewidth=0.8, zorder=3, label=name)
+        r = np.corrcoef(g.pred, g.meas)[0, 1]
+        ax.text(0.97, 0.06 + 0.08 * basis, f"{name}: $r = {r:.2f}$", transform=ax.transAxes,
+                ha="right", fontsize=7.5, color=c)
+    ax.set_xlim(0, 0.6); ax.set_ylim(0, 1.0)
+    ax.set_xlabel(r"QBER predicted from calibration (%)")
+    ax.set_ylabel(r"Measured QBER (%)")
+    pct(ax); pct(ax, "x")
+    ax.legend(loc="upper left")
+    save(fig, "fig7_pred_vs_meas")
+
+
 def fig6_key_rate(m):
     d = m[(m["mode"] != "ideal") & (m.eve_frac == 0)]
     if d.delay_us.nunique() < 2:
@@ -313,3 +367,4 @@ if __name__ == "__main__":
     fig5_per_qubit(m)
     fig5_per_qubit_col(m)
     fig6_key_rate(m)
+    fig7_pred_vs_meas(m)
