@@ -7,7 +7,7 @@ IBM_BACKEND ?= ibm_fez
 # same settings as the first hardware runs (2026-12-06): 20 qubits x 100 circuits x 1 shot
 IBM_OPTS ?= --qubits 20 --circuits 100 --shots 1 --backend $(IBM_BACKEND) --seed $(SEED)
 
-.PHONY: install test sim-ideal sim-noisy ibm ibm-eve analyze paper paper-ieee digest all clean
+.PHONY: install test sim-ideal sim-noisy ibm ibm-eve ibm-dd ibm-sparse analyze paper paper-ieee digest all clean
 
 install:
 	$(PY) -m pip install -r requirements.txt
@@ -24,6 +24,16 @@ sim-noisy:
 
 ibm:          # QBER vs delay, with and without Eve
 	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --eve-frac 0 1
+
+ibm-dd:       # same delays without and with dynamical decoupling, one session
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --dd none
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --dd xx
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --dd x4
+
+ibm-sparse:   # crosstalk test: dense vs sparse layout, one session
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --layout auto
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --layout sparse
+	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --delay-us 0 50 100 200 --layout sparse --dd xx
 
 ibm-eve:      # partial interception sweep at tau = 0
 	$(PY) code/bb84.py --mode ibm $(IBM_OPTS) --eve-frac $(FRACS)
