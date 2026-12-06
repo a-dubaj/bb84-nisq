@@ -16,7 +16,7 @@ Examples:
   python code/bb84.py --mode ideal --eve-frac 0 1
   python code/bb84.py --mode fake  --delay-us 0 25 50 100 150 200 --eve-frac 0 1
   python code/bb84.py --mode fake  --eve-frac 0 0.1 0.2 0.3 0.5 0.75 1
-  python code/bb84.py --mode ibm   --delay-us 0 50 100 200 --eve-frac 0 1
+  python code/bb84.py --mode ibm   --qubits 100 --circuits 10 --shots 20 --delay-us 0 50 100 200 --eve-frac 0 1
 """
 import argparse
 import csv
@@ -69,7 +69,7 @@ def bb84_circuit(alice_bits, alice_bases, bob_bases, eve_mask, eve_bases, delay_
     return qc
 
 
-def get_backend(mode):
+def get_backend(mode, name=None):
     if mode == "ideal":
         return AerSimulator(), "aer_ideal"
     if mode == "fake":
@@ -79,7 +79,7 @@ def get_backend(mode):
     if mode == "ibm":
         from qiskit_ibm_runtime import QiskitRuntimeService
         service = QiskitRuntimeService()
-        b = service.least_busy(operational=True, simulator=False)
+        b = service.backend(name) if name else service.least_busy(operational=True, simulator=False)
         return b, b.name
     raise ValueError(mode)
 
@@ -108,7 +108,10 @@ def save_calibration(backend, device, path):
     print(f"calibration -> {path} ({len(rows)} qubits)")
 
 
-def run_config(backend, mode, n_qubits, n_circuits, eve_frac, delay_us, rng):
+def run_config(backend, mode, n_qubits, n_circuits, eve_frac, delay_us, rng, shots=1):
+    """Each shot of a circuit is an independent physical execution of the same
+    prepared rounds, so it yields n_qubits new BB84 rounds. More shots per circuit
+    = far more rounds for almost the same QPU overhead."""
     circuits, meta = [], []
     for _ in range(n_circuits):
         ab = rng.integers(0, 2, n_qubits)
@@ -125,21 +128,24 @@ def run_config(backend, mode, n_qubits, n_circuits, eve_frac, delay_us, rng):
 
     if mode == "ibm":
         from qiskit_ibm_runtime import SamplerV2 as Sampler
-        result = Sampler(mode=backend).run(isa, shots=1).result()
-        bitstrings = [r.data.bob.get_bitstrings()[0] for r in result]
+        job = Sampler(mode=backend).run(isa, shots=shots)
+        print(f"      job {job.job_id()} submitted, waiting in queue...", flush=True)
+        result = job.result()
+        per_circuit = [r.data.bob.get_bitstrings() for r in result]          # list of `shots` strings
     else:
-        result = backend.run(isa, shots=1, memory=True).result()
+        result = backend.run(isa, shots=shots, memory=True).result()
         # registers are space-separated, first register ("bob") is right-most
-        bitstrings = [result.get_memory(i)[0].split(" ")[-1] for i in range(len(isa))]
+        per_circuit = [[m.split(" ")[-1] for m in result.get_memory(i)] for i in range(len(isa))]
 
     rows = []
-    for c, ((ab, aB, bB, eM), bs, tc) in enumerate(zip(meta, bitstrings, isa)):
-        bits = [int(ch) for ch in bs[::-1]]               # little-endian -> logical order
+    for c, ((ab, aB, bB, eM), shots_bs, tc) in enumerate(zip(meta, per_circuit, isa)):
         layout = tc.layout.final_index_layout() if tc.layout is not None else list(range(n_qubits))
-        for i in range(n_qubits):
-            rows.append(dict(circuit=c, logical_qubit=i, physical_qubit=layout[i],
-                             alice_bit=int(ab[i]), alice_basis=int(aB[i]),
-                             bob_basis=int(bB[i]), bob_bit=bits[i], eve=int(eM[i])))
+        for sh, bs in enumerate(shots_bs):
+            bits = [int(ch) for ch in bs[::-1]]           # little-endian -> logical order
+            for i in range(n_qubits):
+                rows.append(dict(circuit=c, logical_qubit=i, physical_qubit=layout[i],
+                                 alice_bit=int(ab[i]), alice_basis=int(aB[i]),
+                                 bob_basis=int(bB[i]), bob_bit=bits[i], eve=int(eM[i]), shot=sh))
     return rows
 
 
@@ -148,6 +154,10 @@ def main():
     ap.add_argument("--mode", choices=["ideal", "fake", "ibm"], default="fake")
     ap.add_argument("--qubits", type=int, default=20)
     ap.add_argument("--circuits", type=int, default=100)
+    ap.add_argument("--shots", type=int, default=1,
+                    help="executions per circuit; each shot gives --qubits new rounds")
+    ap.add_argument("--backend", default=None,
+                    help="IBM device name (e.g. ibm_fez); default: least busy")
     ap.add_argument("--eve-frac", type=float, nargs="+", default=[0.0],
                     help="fraction of rounds intercepted by Eve")
     ap.add_argument("--delay-us", type=float, nargs="+", default=[0.0])
@@ -157,22 +167,28 @@ def main():
 
     os.makedirs(args.outdir, exist_ok=True)
     rng = np.random.default_rng(args.seed)
-    backend, device = get_backend(args.mode)
+    backend, device = get_backend(args.mode, args.backend)
     if args.mode != "ideal":
         save_calibration(backend, device, os.path.join(args.outdir, f"calibration_{device}.csv"))
 
     raw_path = os.path.join(args.outdir, "rounds.csv")
     new_file = not os.path.exists(raw_path)
+    old_header = None
+    if not new_file:
+        with open(raw_path) as fh:
+            old_header = fh.readline().strip().split(",")
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with open(raw_path, "a", newline="") as f:
         w = None
         for ef in args.eve_frac:
             for d_us in args.delay_us:
-                rows = run_config(backend, args.mode, args.qubits, args.circuits, ef, d_us, rng)
+                rows = run_config(backend, args.mode, args.qubits, args.circuits, ef, d_us, rng, args.shots)
                 for r in rows:
                     r.update(mode=args.mode, device=device, eve_frac=ef, delay_us=d_us, timestamp=stamp)
                 if w is None:
-                    w = csv.DictWriter(f, fieldnames=rows[0].keys())
+                    # append to an existing file with its own column order (older files lack "shot")
+                    w = csv.DictWriter(f, fieldnames=old_header or list(rows[0].keys()),
+                                       extrasaction="ignore", restval="")
                     if new_file:
                         w.writeheader()
                 w.writerows(rows)
