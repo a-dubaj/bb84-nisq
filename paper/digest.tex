@@ -1,0 +1,210 @@
+% =====================================================================
+%  2-page digest in IEEE Transactions on Magnetics / TMRC style:
+%  full-width bold abstract, two-column body, centred small-caps headings,
+%  drop cap, footnote e-mail, 8 pt captions and references. Strict 2 pages.
+%  Self-contained (no IEEEtran needed). Compile: pdflatex + bibtex.
+%  Figures: make analyze.   [X] = fill in with measured numbers.
+% =====================================================================
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[letterpaper,top=0.7in,bottom=0.8in,left=0.65in,right=0.65in,columnsep=0.24in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}                 % Times text + math
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{quantikz}
+\usepackage{lettrine}
+\usepackage{indentfirst}
+\usepackage{titlesec}
+\usepackage[font=footnotesize,labelsep=period,justification=justified,singlelinecheck=false,skip=3pt]{caption}
+\usepackage[hidelinks]{hyperref}
+
+% ---- IEEE-Magnetics-like typography ---------------------------------
+\renewcommand\thesection{\Roman{section}}
+\titleformat{\section}{\centering\normalsize\scshape}{\thesection.}{0.4em}{}
+\titlespacing*{\section}{0pt}{9pt}{4pt}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+\renewcommand\figurename{Fig.}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\pagestyle{empty}
+\renewcommand{\LettrineFontHook}{\rmfamily}
+\setcounter{DefaultLines}{2}
+
+\newcommand{\X}{\textcolor{red}{\textbf{[X]}}}
+\newcommand{\resultfig}[2]{%
+  \IfFileExists{#2}{\includegraphics[width=#1\columnwidth]{#2}}{%
+    \fbox{\parbox{#1\columnwidth}{\centering\vspace{1cm}\texttt{[run: make analyze]}\\\small\detokenize{#2}\vspace{1cm}}}}}
+
+% references: 8 pt, centred small-caps heading
+\makeatletter
+\renewcommand\refname{References}
+\renewenvironment{thebibliography}[1]
+  {\section*{\centering\normalsize\scshape\refname}%
+   \footnotesize
+   \list{\@biblabel{\@arabic\c@enumiv}}%
+        {\settowidth\labelwidth{\@biblabel{#1}}%
+         \leftmargin\labelwidth\advance\leftmargin\labelsep
+         \itemsep 1pt \parsep 0pt
+         \usecounter{enumiv}\let\p@enumiv\@empty
+         \renewcommand\theenumiv{\@arabic\c@enumiv}}%
+   \sloppy\clubpenalty4000\widowpenalty4000\sfcode`\.\@m}
+  {\def\@noitemerr{\@latex@warning{Empty `thebibliography' environment}}\endlist}
+\makeatother
+
+\begin{document}
+
+% ---------------------------------------------------------------- title block
+\twocolumn[{%
+\begin{center}
+{\fontsize{17}{20}\selectfont\bfseries
+BB84 Quantum Key Distribution on NISQ Hardware:\\
+Can Device Calibration Data Predict Protocol Performance?\par}
+\vspace{10pt}
+{\fontsize{11}{13}\selectfont \underline{Andrzej Dubaj}$^{1*}$\par}
+\vspace{8pt}
+{\fontsize{10}{12}\selectfont $^{1}$Independent Researcher, Warsaw, Poland
+(ORCID: 0009-0001-6049-8037)\par}
+\end{center}
+\vspace{6pt}
+{\fontsize{9}{11}\selectfont\bfseries\noindent\hspace*{1.5em}%
+We implement the BB84 quantum key distribution protocol as quantum circuits and execute it
+on the IBM Quantum processor \X\ and on a noisy simulator calibrated to the same device. Each
+qubit of a circuit carries one independent protocol round, with an optional idle period that
+emulates channel decoherence and an optional intercept-resend eavesdropper. Without an
+eavesdropper the hardware quantum bit error rate (QBER) was \X, below the 11\% security bound,
+while a full intercept-resend attack raised it to \X. The QBER grew with idle time, faster in the
+X basis than in the Z basis, consistent with dephasing being faster than energy relaxation.
+Device noise reduced the fraction of rounds that an eavesdropper could intercept without
+exceeding the bound from 0.44 for a noiseless device to \X. A simple decoherence model based
+on the publicly reported $T_1$, $T_2$ and readout errors \X\ predicted the per-qubit QBER
+(Pearson $r = \X$). All code and data are openly available.\par}
+\vspace{8pt}
+{\fontsize{9}{11}\selectfont\noindent\hspace*{1.5em}\textbf{\textit{Index Terms}---Quantum key
+distribution, BB84, NISQ processors, Quantum cryptography, Decoherence}\par}
+\vspace{14pt}
+}]
+
+{\renewcommand\thefootnote{}\footnotetext{* Email: dubaj.andrzej@gmail.com}}
+
+% ---------------------------------------------------------------- body
+\section{Introduction}
+\lettrine{Q}{uantum} key distribution (QKD) allows two parties to share a secret key whose
+security rests on quantum mechanics rather than on computational hardness. The BB84
+protocol~\cite{bennett1984} remains the most widely studied scheme; with one-way
+post-processing it yields a secure key as long as the quantum bit error rate (QBER) stays
+below about 11\%~\cite{shor2000,scarani2009}.
+
+Current noisy intermediate-scale quantum (NISQ) processors~\cite{preskill2018} are not built
+for QKD, but they provide an accessible platform on which the protocol logic can be run under
+realistic noise. Because every error must conservatively be attributed to an eavesdropper,
+device noise directly consumes the security margin. Here we ask whether the calibration data
+that providers publish for each qubit is sufficient to predict how well BB84 performs on it.
+This work does not implement a physical QKD link: all parties share one processor.
+
+
+
+\section{Protocol Implementation}
+Each round is a single-qubit circuit (Fig.~\ref{fig:circuit}) built in Qiskit~\cite{qiskit}.
+Alice prepares $H^{\alpha}X^{a}|0\rangle$ with a random bit $a$ and basis $\alpha$; the qubit
+then idles for a time $\tau$; in a fraction $f$ of rounds Eve measures in a random basis and
+resends the outcome; Bob measures in a random basis $\beta$. Rounds with $\alpha=\beta$ are
+kept, and the QBER is the fraction of kept rounds with $a \neq b$. We ran \X\ rounds per
+configuration on an ideal simulator, on a noise model of \X, and on the processor \X.
+
+\begin{figure}[!h]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{quantikz}[column sep=0.3cm, row sep=0.5cm, transparent]
+\lstick{$\ket{0}$}
+ & \gate{X^{a}}\gategroup[1,steps=2,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Alice}
+ & \gate{H^{\alpha}}
+ & \gate{\mathrm{delay}\ \tau}\gategroup[1,steps=1,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Channel}
+ & \gate{H^{\varepsilon}}\gategroup[1,steps=3,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Eve}
+ & \meter{}
+ & \gate{H^{\varepsilon}}
+ & \gate{H^{\beta}}\gategroup[1,steps=2,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Bob}
+ & \meter{}
+\end{quantikz}}
+\caption{One BB84 round as a single-qubit circuit. $G^{k}$ denotes a gate applied only if
+$k=1$. Eve's block is present in a fraction $f$ of rounds.}
+\label{fig:circuit}
+\end{figure}
+
+
+
+To interpret the data we use a decoherence model based on the reported energy-relaxation time
+$T_1$, dephasing time $T_2$ and readout error $\varepsilon$ of each physical qubit:
+\begin{equation}
+p_Z = a\bigl(1-e^{-\tau/T_1}\bigr),\qquad p_X = \tfrac12\bigl(1-e^{-\tau/T_2}\bigr),
+\label{eq:model}
+\end{equation}
+with the expected error $e = \varepsilon + (1-2\varepsilon)\,p$. An intercepted round adds
+$(1-2e)/4$, giving $e_0 + (1-2e_0)f/4$ for a fraction $f$.
+
+\section{QBER and Decoherence}
+At $\tau = 0$ the ideal simulator reproduced the textbook values (0\% without Eve and
+\X\ with a full attack, expected 25\%). On \X\ the QBER without Eve was \X, compared with
+\X\ predicted by the noisy simulation, leaving a margin of \X\ percentage points below the
+bound. A full intercept-resend attack raised it to \X, so the attack is reliably detected.
+
+The QBER increased with idle time and crossed 11\% at $\tau \approx \X\,\mu$s
+(Fig.~\ref{fig:basis}). Errors grew faster in the X basis than in the Z basis, in agreement
+with Eq.~\eqref{eq:model} and the median $T_2 = \X\,\mu$s being shorter than
+$T_1 = \X\,\mu$s. Since security analyses often assume symmetric errors, the two bases
+should be characterised separately on real hardware.
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig3_basis_split.pdf}
+\caption{QBER versus idle delay $\tau$ for the Z and X encoding bases without an
+eavesdropper. Lines: model of Eq.~(\ref{eq:model}). Dashed: 11\% bound.}
+\label{fig:basis}
+\end{figure}
+
+\section{Eavesdropper Detectability}
+The QBER rose linearly with the intercepted fraction $f$ (Fig.~\ref{fig:eve}). The largest
+$f$ that keeps the QBER below 11\% fell from $f_{\max}=0.44$ for a noiseless device to
+$f_{\max}=\X$ on \X: an adversary replacing the noisy channel with a perfect one could
+intercept this fraction of rounds without being noticed.
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig4_eve_fraction.pdf}
+\caption{QBER versus the fraction $f$ of intercepted rounds at $\tau=0$. Lines:
+$e_0+(1-2e_0)f/4$. Vertical lines mark $f_{\max}$.}
+\label{fig:eve}
+\end{figure}
+
+\section{Per-Qubit Predictability}
+At the longest delay the per-qubit QBER correlated with the reported calibration data
+(Fig.~\ref{fig:perqubit}): $r = \X$ for the Z basis against $T_1$ and $r = \X$ for the X
+basis against $T_2$, over \X\ physical qubits. \X\ % conclusion: does calibration suffice?
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig5_per_qubit_col.pdf}
+\caption{Per-physical-qubit QBER at the longest delay versus the reported (a) $T_1$ and
+(b) $T_2$. Lines: Eq.~(\ref{eq:model}); $r$: Pearson correlation.}
+\label{fig:perqubit}
+\end{figure}
+
+\section{Conclusion}
+BB84 runs on current NISQ hardware with a QBER of \X\ without an eavesdropper, leaving a
+margin of \X\ percentage points below the security bound, and a full intercept-resend attack
+is clearly detected. Idle time degrades the X basis faster than the Z basis, and device noise
+alone lowers the undetectable interception fraction from 0.44 to \X. Calibration data
+\X\ predicts per-qubit performance. Future work will cover several devices, repeated
+measurements over time and other protocols (B92, E91).
+
+{\footnotesize\noindent\textit{Acknowledgment}---This work used IBM Quantum services; the
+views expressed are the author's own. All experiments and conclusions are the author's own. Code and data:
+\url{https://github.com/a-dubaj/bb84-nisq}.\par}
+
+\bibliographystyle{IEEEtran}  
+\bibliography{refs}
+
+\end{document}

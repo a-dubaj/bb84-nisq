@@ -1,0 +1,185 @@
+"""
+BB84 on NISQ hardware vs. noisy simulation.
+
+Each qubit in a circuit is one independent BB84 round:
+  Alice : prepares a bit in Z (basis 0) or X (basis 1)
+  Channel: optional idle delay tau (decoherence as a proxy for channel noise)
+  Eve   : (with probability --eve-frac per round) intercept-resend:
+          basis change, mid-circuit measurement, basis change back
+  Bob   : measures in a random basis
+
+Every round is saved to raw CSV (one row per round), together with the
+physical qubit it ran on. Device calibration (T1, T2, readout error) is saved
+to a separate CSV. All figures are produced by analyze.py from these files.
+
+Examples:
+  python code/bb84.py --mode ideal --eve-frac 0 1
+  python code/bb84.py --mode fake  --delay-us 0 25 50 100 150 200 --eve-frac 0 1
+  python code/bb84.py --mode fake  --eve-frac 0 0.1 0.2 0.3 0.5 0.75 1
+  python code/bb84.py --mode ibm   --delay-us 0 50 100 200 --eve-frac 0 1
+"""
+import argparse
+import csv
+import os
+from datetime import datetime, timezone
+
+import numpy as np
+from qiskit import QuantumCircuit, ClassicalRegister, QuantumRegister, transpile
+from qiskit_aer import AerSimulator
+
+
+def bb84_circuit(alice_bits, alice_bases, bob_bases, eve_mask, eve_bases, delay_us=0.0):
+    n = len(alice_bits)
+    q = QuantumRegister(n, "q")
+    bob = ClassicalRegister(n, "bob")
+    regs = [q, bob]
+    with_eve = eve_mask.any()
+    if with_eve:
+        eve = ClassicalRegister(n, "eve")
+        regs.append(eve)
+    qc = QuantumCircuit(*regs)
+
+    for i in range(n):                       # Alice
+        if alice_bits[i]:
+            qc.x(i)
+        if alice_bases[i]:
+            qc.h(i)
+    qc.barrier()
+
+    if delay_us > 0:                         # channel
+        for i in range(n):
+            qc.delay(delay_us, i, unit="us")
+        qc.barrier()
+
+    if with_eve:                             # Eve (intercept-resend)
+        for i in range(n):
+            if not eve_mask[i]:
+                continue
+            if eve_bases[i]:
+                qc.h(i)
+            qc.measure(i, eve[i])
+            if eve_bases[i]:
+                qc.h(i)
+        qc.barrier()
+
+    for i in range(n):                       # Bob
+        if bob_bases[i]:
+            qc.h(i)
+        qc.measure(i, bob[i])
+    return qc
+
+
+def get_backend(mode):
+    if mode == "ideal":
+        return AerSimulator(), "aer_ideal"
+    if mode == "fake":
+        from qiskit_ibm_runtime.fake_provider import FakeSherbrooke
+        fake = FakeSherbrooke()
+        return AerSimulator.from_backend(fake), fake.name
+    if mode == "ibm":
+        from qiskit_ibm_runtime import QiskitRuntimeService
+        service = QiskitRuntimeService()
+        b = service.least_busy(operational=True, simulator=False)
+        return b, b.name
+    raise ValueError(mode)
+
+
+def save_calibration(backend, device, path):
+    """T1, T2 [us] and readout error per physical qubit."""
+    target = getattr(backend, "target", None)
+    if target is None or target.qubit_properties is None:
+        return
+    rows = []
+    for i, qp in enumerate(target.qubit_properties):
+        if qp is None:
+            continue
+        ro = None
+        if "measure" in target and (i,) in target["measure"]:
+            p = target["measure"][(i,)]
+            ro = p.error if p is not None else None
+        rows.append(dict(device=device, qubit=i,
+                         t1_us=(qp.t1 or np.nan) * 1e6,
+                         t2_us=(qp.t2 or np.nan) * 1e6,
+                         readout_error=ro))
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    print(f"calibration -> {path} ({len(rows)} qubits)")
+
+
+def run_config(backend, mode, n_qubits, n_circuits, eve_frac, delay_us, rng):
+    circuits, meta = [], []
+    for _ in range(n_circuits):
+        ab = rng.integers(0, 2, n_qubits)
+        aB = rng.integers(0, 2, n_qubits)
+        bB = rng.integers(0, 2, n_qubits)
+        eM = rng.random(n_qubits) < eve_frac
+        eB = rng.integers(0, 2, n_qubits)
+        circuits.append(bb84_circuit(ab, aB, bB, eM, eB, delay_us))
+        meta.append((ab, aB, bB, eM))
+
+    sched = "alap" if (delay_us > 0 and mode != "ideal") else None
+    isa = transpile(circuits, backend, optimization_level=1, seed_transpiler=1,
+                    scheduling_method=sched)
+
+    if mode == "ibm":
+        from qiskit_ibm_runtime import SamplerV2 as Sampler
+        result = Sampler(mode=backend).run(isa, shots=1).result()
+        bitstrings = [r.data.bob.get_bitstrings()[0] for r in result]
+    else:
+        result = backend.run(isa, shots=1, memory=True).result()
+        # registers are space-separated, first register ("bob") is right-most
+        bitstrings = [result.get_memory(i)[0].split(" ")[-1] for i in range(len(isa))]
+
+    rows = []
+    for c, ((ab, aB, bB, eM), bs, tc) in enumerate(zip(meta, bitstrings, isa)):
+        bits = [int(ch) for ch in bs[::-1]]               # little-endian -> logical order
+        layout = tc.layout.final_index_layout() if tc.layout is not None else list(range(n_qubits))
+        for i in range(n_qubits):
+            rows.append(dict(circuit=c, logical_qubit=i, physical_qubit=layout[i],
+                             alice_bit=int(ab[i]), alice_basis=int(aB[i]),
+                             bob_basis=int(bB[i]), bob_bit=bits[i], eve=int(eM[i])))
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=["ideal", "fake", "ibm"], default="fake")
+    ap.add_argument("--qubits", type=int, default=20)
+    ap.add_argument("--circuits", type=int, default=100)
+    ap.add_argument("--eve-frac", type=float, nargs="+", default=[0.0],
+                    help="fraction of rounds intercepted by Eve")
+    ap.add_argument("--delay-us", type=float, nargs="+", default=[0.0])
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--outdir", default="data")
+    args = ap.parse_args()
+
+    os.makedirs(args.outdir, exist_ok=True)
+    rng = np.random.default_rng(args.seed)
+    backend, device = get_backend(args.mode)
+    if args.mode != "ideal":
+        save_calibration(backend, device, os.path.join(args.outdir, f"calibration_{device}.csv"))
+
+    raw_path = os.path.join(args.outdir, "rounds.csv")
+    new_file = not os.path.exists(raw_path)
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with open(raw_path, "a", newline="") as f:
+        w = None
+        for ef in args.eve_frac:
+            for d_us in args.delay_us:
+                rows = run_config(backend, args.mode, args.qubits, args.circuits, ef, d_us, rng)
+                for r in rows:
+                    r.update(mode=args.mode, device=device, eve_frac=ef, delay_us=d_us, timestamp=stamp)
+                if w is None:
+                    w = csv.DictWriter(f, fieldnames=rows[0].keys())
+                    if new_file:
+                        w.writeheader()
+                w.writerows(rows)
+                sift = [r for r in rows if r["alice_basis"] == r["bob_basis"]]
+                q = np.mean([r["alice_bit"] != r["bob_bit"] for r in sift])
+                print(f"{args.mode:5s} eve_frac={ef:<4} delay={d_us:>6}us  QBER={q:.4f}  sifted={len(sift)}")
+
+
+if __name__ == "__main__":
+    main()

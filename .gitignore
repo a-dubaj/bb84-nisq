@@ -1,0 +1,23 @@
+# data from experiments (publish separately on Zenodo)
+data/*
+!data/.gitkeep
+# generated figures
+paper/figures/*
+!paper/figures/.gitkeep
+# LaTeX build
+*.aux
+*.log
+*.bbl
+*.blg
+*.out
+*.toc
+*.synctex.gz
+paper/main.pdf
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# IBM credentials - never commit
+qiskit-ibm.json
+.env

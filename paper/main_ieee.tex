@@ -1,0 +1,314 @@
+\documentclass[conference]{IEEEtran}
+% IEEE conference format (e.g. IEEE Quantum Week / QCE). Compile on Overleaf:
+% IEEEtran.cls and IEEEtran.bst are built in. Figures: make analyze.
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{quantikz}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\X}{\textcolor{red}{\textbf{[X]}}}
+% Figure that shows a placeholder until `make analyze` has produced the file
+\newcommand{\resultfig}[2]{%
+  \IfFileExists{#2}{\includegraphics[width=#1\columnwidth]{#2}}{%
+    \fbox{\parbox{#1\columnwidth}{\centering\vspace{1.2cm}\texttt{[run: make analyze]}\\\small\detokenize{#2}\vspace{1.2cm}}}}}
+
+% Same, for figures spanning both columns (figure*)
+\newcommand{\resultfigwide}[2]{%
+  \IfFileExists{#2}{\includegraphics[width=#1\textwidth]{#2}}{%
+    \fbox{\parbox{#1\textwidth}{\centering\vspace{1.2cm}\texttt{[run: make analyze]}\\\small\detokenize{#2}\vspace{1.2cm}}}}}
+
+\begin{document}
+
+\title{Performance of the BB84 Protocol on Current NISQ Hardware:\\
+Real-Device Execution versus Noisy Simulation}
+
+\author{\IEEEauthorblockN{Andrzej Dubaj}
+\IEEEauthorblockA{\textit{Independent Researcher}\\
+Warsaw, Poland\\
+dubaj.andrzej@gmail.com\\
+ORCID: 0009-0001-6049-8037}}
+
+\maketitle
+
+\begin{abstract}
+We implement the BB84 quantum key distribution protocol as quantum circuits and execute
+it on the IBM Quantum processor \texttt{\X} and on a noisy simulator calibrated to the same
+device. We measure the quantum bit error rate (QBER) with and without an intercept-resend
+eavesdropper, as a function of idle time used as a proxy for channel decoherence, and per
+physical qubit. Without an eavesdropper the hardware QBER was $\X$, below the $11\%$
+security bound, while a full attack raised it to $\X$. Errors grew faster in the X basis
+than in the Z basis, consistent with $T_2 < T_1$. A simple decoherence model based on
+public calibration data \X\ predicted per-qubit QBER ($r = \X$). We discuss what these
+results imply for running cryptographic protocols on NISQ devices and release all code
+and data for reproducibility.
+\end{abstract}
+
+\begin{IEEEkeywords}
+quantum key distribution, BB84, NISQ, quantum cryptography, decoherence, IBM Quantum
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+Quantum key distribution (QKD) allows two parties to establish a shared secret key whose
+security rests on the laws of quantum mechanics rather than on computational assumptions.
+The first and most widely studied QKD protocol, BB84, was proposed by Bennett and
+Brassard~\cite{bennett1984}; its security was later proven rigorously~\cite{shor2000}.
+Comprehensive reviews are given in~\cite{gisin2002,scarani2009}.
+
+Current quantum processors belong to the noisy intermediate-scale quantum (NISQ)
+era~\cite{preskill2018}. They are not designed for QKD, but they offer an accessible
+platform on which the protocol logic can be executed under realistic noise.
+
+The contributions of this work are:
+\begin{itemize}
+  \item an open-source implementation of BB84 (including an intercept-resend attack)
+        as quantum circuits in Qiskit~\cite{qiskit};
+  \item measurements of QBER on real IBM Quantum hardware compared with a device-calibrated
+        noisy simulation;
+  \item an analysis of QBER as a function of idle time as a proxy for channel decoherence.
+\end{itemize}
+
+\paragraph{Scope.} This work does \emph{not} implement physical QKD: Alice, Bob and the
+channel reside on a single processor, and no photonic transmission takes place.
+The results characterise how device noise affects the protocol's error statistics,
+not the security of any deployed QKD system.
+
+% =====================================================================
+\section{Background}
+\subsection{The BB84 protocol}
+
+Alice chooses a random bit $a \in \{0,1\}$ and a random basis
+$\alpha \in \{Z, X\}$ and prepares
+\begin{equation}
+|\psi\rangle =
+\begin{cases}
+|a\rangle, & \alpha = Z,\\
+H|a\rangle, & \alpha = X.
+\end{cases}
+\end{equation}
+Bob measures in a random basis $\beta$. After public basis comparison (sifting), only
+rounds with $\alpha = \beta$ are kept. The quantum bit error rate is
+\begin{equation}
+\mathrm{QBER} = \frac{N_{\text{err}}}{N_{\text{sifted}}}.
+\end{equation}
+For one-way post-processing, BB84 can produce a secure key only if
+QBER $\lesssim 11\%$~\cite{shor2000}.
+
+\subsection{Intercept-resend attack}
+
+An eavesdropper who measures each qubit in a random basis and resends the result
+chooses the wrong basis with probability $1/2$, in which case Bob obtains a random
+outcome. The expected QBER is therefore $1/2 \cdot 1/2 = 25\%$.
+
+% =====================================================================
+\section{Method}
+
+\subsection{Circuit construction}
+Each qubit in a circuit represents one independent BB84 round. Alice's preparation uses
+$X$ and $H$ gates; the channel is modelled as an idle period $\tau$; Eve's attack is a
+basis change, a mid-circuit measurement and a basis change back; Bob applies $H$ when
+measuring in the $X$ basis.
+Figure~\ref{fig:circuit} shows one round as a circuit.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{quantikz}[column sep=0.35cm, row sep=0.5cm, transparent]
+\lstick{$\ket{0}$}
+ & \gate{X^{a}}\gategroup[1,steps=2,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Alice}
+ & \gate{H^{\alpha}}
+ & \gate{\mathrm{delay}\ \tau}\gategroup[1,steps=1,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Channel}
+ & \gate{H^{\varepsilon}}\gategroup[1,steps=3,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Eve}
+ & \meter{}
+ & \gate{H^{\varepsilon}}
+ & \gate{H^{\beta}}\gategroup[1,steps=2,style={dashed,rounded corners,inner xsep=2pt},background,label style={label position=above,anchor=south,yshift=-0.1cm}]{Bob}
+ & \meter{}
+\end{quantikz}}
+\caption{One BB84 round as a single-qubit circuit. Alice prepares $H^{\alpha}X^{a}|0\rangle$;
+the channel is an idle period $\tau$; Eve (in a fraction $f$ of rounds) measures in a
+random basis $\varepsilon$ and resends the outcome; Bob measures in a random basis $\beta$.
+$G^{k}$ denotes a gate applied only if $k = 1$. Each qubit of a circuit executes one
+independent round.}
+\label{fig:circuit}
+\end{figure}
+
+\subsection{Decoherence model}
+To interpret the measurements we use a simple model based on the device-reported
+energy-relaxation time $T_1$, dephasing time $T_2$ and readout error $\varepsilon$ of
+each physical qubit. For a round with idle time $\tau$, the probability that the state
+is corrupted is
+\begin{equation}
+p_Z = a \left(1 - e^{-\tau/T_1}\right), \qquad
+p_X = \tfrac{1}{2}\left(1 - e^{-\tau/T_2}\right),
+\label{eq:model}
+\end{equation}
+where $a$ is Alice's bit (only $|1\rangle$ relaxes) and the subscript denotes the
+encoding basis. The expected error including readout is
+$e = \varepsilon + (1 - 2\varepsilon)\,p$, and an intercepted round adds
+$(1-2e)/4$. Gate errors and crosstalk are neglected.
+
+\subsection{Execution}
+\begin{itemize}
+  \item Ideal simulation: Qiskit Aer, no noise.
+  \item Noisy simulation: Aer with a noise model of \X.
+  \item Hardware: \X, accessed on \X.
+  \item \X circuits $\times$ \X qubits, giving
+        \X sifted rounds per configuration.
+  \item Software: Qiskit \X, qiskit-aer \X,
+        qiskit-ibm-runtime \X.
+\end{itemize}
+Statistical uncertainty is reported as the binomial standard error
+$\sigma = \sqrt{p(1-p)/N_{\text{sifted}}}$.
+
+% =====================================================================
+\section{Results}
+
+\subsection{Baseline QBER and full intercept-resend attack}
+Table~\ref{tab:summary} and Fig.~\ref{fig:summary} summarise the QBER at $\tau = 0$.
+On the ideal simulator the protocol reproduces the textbook values: zero errors without
+an eavesdropper and $\X$ (expected $25\%$) under a full intercept-resend attack.
+Without an eavesdropper, the QBER on \texttt{\X} was $\X \pm \X$, compared with $\X$
+predicted by the device-calibrated noisy simulation. This leaves a margin of $\X$
+percentage points below the $11\%$ bound. A full intercept-resend attack raised the
+QBER to $\X$, well above the bound, so the attack is reliably detected.
+
+\begin{table}[t]
+\centering
+\caption{Measured QBER at $\tau = 0$ ($\pm$ binomial standard error).}
+\label{tab:summary}
+\begin{tabular}{lcc}
+\toprule
+Backend & No eavesdropper & Intercept-resend \\
+\midrule
+Ideal simulation & \X & \X \\
+Noisy simulation & \X & \X \\
+IBM hardware     & \X & \X \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig1_summary.pdf}
+\caption{QBER at $\tau=0$ for all backends, with and without an intercept-resend
+eavesdropper. Dashed: 11\% security bound; dotted: 25\% expected for a full attack.}
+\label{fig:summary}
+\end{figure}
+
+\subsection{Dependence on idle delay}
+The QBER increased monotonically with the idle delay $\tau$ (Fig.~\ref{fig:delay}) and
+crossed the $11\%$ bound at $\tau \approx \X\,\mu$s. The decoherence model of
+Eq.~\eqref{eq:model} reproduced the measured trend with a mean absolute deviation of
+$\X$ percentage points. Splitting the data by encoding basis (Fig.~\ref{fig:basis})
+shows that errors grow faster in the X basis than in the Z basis, consistent with
+$T_2 < T_1$ on the qubits used (median $T_1 = \X\,\mu$s, median $T_2 = \X\,\mu$s).
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig2_qber_vs_delay.pdf}
+\caption{QBER as a function of idle delay $\tau$. Markers: measured; lines: decoherence
+model, Eq.~\eqref{eq:model}, based on per-qubit $T_1$, $T_2$ and readout error.}
+\label{fig:delay}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig3_basis_split.pdf}
+\caption{QBER split by encoding basis. Z-basis errors are driven by energy relaxation
+($T_1$), X-basis errors by dephasing ($T_2$).}
+\label{fig:basis}
+\end{figure}
+
+\subsection{Partial interception}
+Fig.~\ref{fig:eve} shows the QBER as a function of the fraction $f$ of intercepted
+rounds. The data follow the expected linear relation $e_0 + (1-2e_0)f/4$, where $e_0$
+is the QBER without an eavesdropper. The largest fraction that keeps the QBER below
+$11\%$ decreases from $f_{\max} = 0.44$ for a noiseless device to $f_{\max} = \X$
+on \texttt{\X}.
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig4_eve_fraction.pdf}
+\caption{QBER versus the fraction $f$ of rounds intercepted by Eve. Lines:
+$e_0 + (1-2e_0)f/4$. Vertical lines mark the largest $f$ that keeps QBER below 11\%.}
+\label{fig:eve}
+\end{figure}
+
+\subsection{Per-qubit analysis}
+At the longest delay, the per-qubit QBER correlated with the device-reported
+calibration data (Fig.~\ref{fig:perqubit}): Pearson $r = \X$ between Z-basis QBER and
+$T_1$, and $r = \X$ between X-basis QBER and $T_2$, over $\X$ physical qubits.
+The corresponding asymptotic secret-key fraction (Fig.~\ref{fig:keyrate}) dropped to
+zero at $\tau \approx \X\,\mu$s.
+
+\begin{figure*}[t]
+\centering
+\resultfigwide{0.8}{figures/fig5_per_qubit.pdf}
+\caption{Per-physical-qubit QBER at the longest delay versus the device-reported $T_1$
+(Z basis) and $T_2$ (X basis); $r$ is the Pearson correlation.}
+\label{fig:perqubit}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\resultfig{1.0}{figures/fig6_key_rate.pdf}
+\caption{Asymptotic secret-key fraction $r = 1 - 2h(\mathrm{QBER})$ versus idle delay.}
+\label{fig:keyrate}
+\end{figure}
+
+% =====================================================================
+\section{Discussion}
+
+\paragraph{Device noise consumes the security margin.}
+In QKD every observed error must conservatively be attributed to an eavesdropper.
+Device noise therefore does not merely degrade performance: it directly reduces the
+secret-key fraction and, equivalently, allows an adversary who replaces the noisy
+channel with a perfect one to intercept a fraction $f_{\max}$ of rounds without raising
+the QBER. Our results show that on \texttt{\X} this fraction is $\X$, compared with
+$0.44$ for a noiseless device.
+
+\paragraph{Basis asymmetry.}
+Because dephasing is faster than energy relaxation, the error rates in the two bases
+differ (Fig.~\ref{fig:basis}). Many security analyses assume symmetric errors; on real
+hardware the error rates should be estimated separately for each basis.
+
+\paragraph{Can calibration data predict performance?}
+\X\ 
+
+\paragraph{Limitations.}
+All parties share a single processor, so the ``channel'' is a coherent idle period
+rather than photonic transmission, and the results do not characterise any deployed
+QKD system. The decoherence model neglects gate errors and crosstalk. Measurements
+were taken on one device over a limited time window, while calibration parameters
+drift between calibration cycles.
+
+% =====================================================================
+\section{Conclusion}
+We executed the BB84 protocol on the IBM Quantum processor \texttt{\X} and compared
+the results with ideal and device-calibrated noisy simulations. Device noise alone
+produced a QBER of $\X$, leaving a margin of $\X$ percentage points below the
+security bound, while a full intercept-resend attack was clearly detected. The QBER
+grew with idle time, faster in the X basis than in the Z basis. A simple decoherence
+model based on publicly available calibration data \X\ % [did / did not]
+predict per-qubit performance. Future work will extend the study to other protocols
+(B92, E91), several devices and repeated measurements over time.
+
+\section*{Code and data availability}
+All code and raw data are available at
+\url{https://github.com/a-dubaj/bb84-nisq} \X.
+
+\section*{Acknowledgment}
+We acknowledge the use of IBM Quantum services for this work.
+All experiments, results and conclusions are the author's own. The views expressed are
+those of the author and do not reflect the official policy or position of IBM or the
+IBM Quantum team.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

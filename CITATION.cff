@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "bb84-nisq: BB84 quantum key distribution on NISQ hardware"
+abstract: >-
+  Implementation of the BB84 quantum key distribution protocol as quantum
+  circuits, executed on IBM Quantum hardware and device-calibrated noisy
+  simulators, with an intercept-resend eavesdropper, idle-delay channel model
+  and per-qubit analysis of QBER against T1/T2 calibration data.
+authors:
+  - family-names: Dubaj
+    given-names: Andrzej
+    orcid: "https://orcid.org/0009-0001-6049-8037"
+version: 0.1.0
+date-released: 2026-12-05
+license: MIT
+repository-code: "https://github.com/a-dubaj/bb84-nisq"
+keywords:
+  - quantum key distribution
+  - BB84
+  - quantum cryptography
+  - NISQ
+  - Qiskit
+  - IBM Quantum
