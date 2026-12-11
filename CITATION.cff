@@ -21,3 +21,14 @@ keywords:
   - NISQ
   - Qiskit
   - IBM Quantum
+preferred-citation:
+  type: article
+  title: "BB84 Quantum Key Distribution on NISQ Hardware: Can Device Calibration Data Predict Protocol Performance?"
+  authors:
+    - family-names: Dubaj
+      given-names: Andrzej
+      orcid: "https://orcid.org/0009-0001-6049-8037"
+  doi: "10.5281/zenodo.25104585"
+  year: 2026
+  publisher:
+    name: Zenodo

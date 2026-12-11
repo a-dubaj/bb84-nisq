@@ -3,8 +3,7 @@
 **BB84 quantum key distribution on NISQ hardware: real-device execution vs. noisy simulation**
 
 [![tests](https://github.com/a-dubaj/bb84-nisq/actions/workflows/tests.yml/badge.svg)](https://github.com/a-dubaj/bb84-nisq/actions/workflows/tests.yml)
-<!-- After the first GitHub release, paste the Zenodo DOI badge here:
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.XXXXXXX.svg)](https://doi.org/10.5281/zenodo.XXXXXXX) -->
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25104585.svg)](https://doi.org/10.5281/zenodo.25104585)
 
 This repository implements the BB84 protocol as quantum circuits in Qiskit and runs it on
 IBM Quantum processors and on device-calibrated noisy simulators. It measures the quantum
