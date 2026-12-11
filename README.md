@@ -35,8 +35,8 @@ bit error rate (QBER):
 | max. undetectable interception fraction | 0.33 | ideal theory 0.41 |
 
 <p align="center">
-  <img src="docs/fig1_summary.png" height="300" alt="QBER summary">
-  <img src="docs/fig8_dd.png" height="300" alt="Dynamical decoupling and layout">
+  <img src="docs/fig1_summary.png" height="240" alt="QBER summary">
+  <img src="docs/fig8_dd.png" height="240" alt="Dynamical decoupling and layout">
 </p>
 
 ## Repository layout
