@@ -10,8 +10,8 @@ authors:
   - family-names: Dubaj
     given-names: Andrzej
     orcid: "https://orcid.org/0009-0001-6049-8037"
-version: 0.1.0
-date-released: 2026-12-07
+version: 1.0.0
+date-released: 2026-12-11
 license: MIT
 repository-code: "https://github.com/a-dubaj/bb84-nisq"
 keywords:
