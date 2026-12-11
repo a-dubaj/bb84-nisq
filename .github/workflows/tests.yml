@@ -23,9 +23,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: xu-cheng/latex-action@v3
         with:
-          root_file: main.tex
+          root_file: digest.tex
           working_directory: paper
       - uses: actions/upload-artifact@v4
         with:
           name: paper
-          path: paper/main.pdf
+          path: paper/digest.pdf

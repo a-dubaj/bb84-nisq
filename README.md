@@ -5,6 +5,11 @@
 [![tests](https://github.com/a-dubaj/bb84-nisq/actions/workflows/tests.yml/badge.svg)](https://github.com/a-dubaj/bb84-nisq/actions/workflows/tests.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25104585.svg)](https://doi.org/10.5281/zenodo.25104585)
 
+**Preprint:** A. Dubaj, *BB84 Quantum Key Distribution on NISQ Hardware: Can Device Calibration
+Data Predict Protocol Performance?*, Zenodo (2026),
+[doi:10.5281/zenodo.25104585](https://doi.org/10.5281/zenodo.25104585)
+· **Code + data:** [doi:10.5281/zenodo.25104479](https://doi.org/10.5281/zenodo.25104479)
+
 This repository implements the BB84 protocol as quantum circuits in Qiskit and runs it on
 IBM Quantum processors and on device-calibrated noisy simulators. It measures the quantum
 bit error rate (QBER):
@@ -18,13 +23,30 @@ bit error rate (QBER):
 > of how device noise affects the protocol's error statistics. It is **not** a physical QKD
 > link and makes no claims about the security of deployed QKD systems.
 
+## Key results (ibm_fez, 6 December 2026)
+
+| | measured | note |
+|---|---|---|
+| QBER, no delay, no Eve | 1.1 % | security bound 11 % |
+| QBER, full intercept-resend | 28.7 % | ideal theory 25 % |
+| Z basis vs T1 model | r = 0.78 | per qubit |
+| X basis after 50 µs | ≈ 50 % | T2 model predicts 22 % |
+| X basis, sparse layout + DD (XX) | 20.4 % | T2 model predicts 21.6 %, r = 0.75 |
+| max. undetectable interception fraction | 0.33 | ideal theory 0.41 |
+
+<p align="center">
+  <img src="docs/fig1_summary.png" width="45%" alt="QBER summary">
+  <img src="docs/fig8_dd.png" width="45%" alt="Dynamical decoupling and layout">
+</p>
+
 ## Repository layout
 
 ```
 bb84-nisq/
 ├── code/
 │   ├── bb84.py          # experiment: builds circuits, runs them, saves every round
-│   └── analyze.py       # analysis + all figures for the paper
+│   ├── analyze.py       # analysis + all figures for the paper
+│   └── fix_dd_layout.py # one-off repair of physical_qubit for early --dd runs
 ├── tests/
 │   └── test_bb84.py     # sanity tests (QBER = 0 without Eve, ~25% with full attack)
 ├── paper/
@@ -83,6 +105,18 @@ python code/bb84.py --help
 python code/bb84.py --mode ibm --qubits 20 --circuits 200 --delay-us 0 50 100 200 --eve-frac 0 1
 ```
 
+## Data
+
+The raw hardware data behind the preprint are not in git. Download them from Zenodo:
+
+```bash
+curl -L -o data.zip "https://zenodo.org/records/25104585/files/bb84-nisq-data-v1.0.0.zip?download=1"
+unzip -o data.zip          # -> data/, paper/figures/
+make analyze               # regenerates every figure from data/rounds.csv
+```
+
+Exact package versions used for the published results: [`requirements-lock.txt`](requirements-lock.txt).
+
 ## Output data
 
 `data/rounds.csv`: one row per BB84 round:
@@ -94,6 +128,10 @@ python code/bb84.py --mode ibm --qubits 20 --circuits 200 --delay-us 0 50 100 20
 | `alice_bit`, `alice_basis`, `bob_basis`, `bob_bit` | protocol data (basis 0 = Z, 1 = X) |
 | `eve` | 1 if this round was intercepted |
 | `eve_frac`, `delay_us` | experiment configuration |
+| `shot` | shot index within the circuit |
+| `dd` | dynamical-decoupling sequence (`none`, `xx`, `x4`) |
+| `layout` | qubit layout (`auto` or `sparse`) |
+| `seed` | random seed of the session |
 | `timestamp` | UTC time of the run |
 
 `data/calibration_<device>.csv`: T1, T2 [µs] and readout error per physical qubit at run time.
@@ -108,10 +146,24 @@ python code/bb84.py --mode ibm --qubits 20 --circuits 200 --delay-us 0 50 100 20
 | `fig4_eve_fraction` | QBER vs fraction of intercepted rounds |
 | `fig5_per_qubit` | per-qubit QBER vs T1 and T2 |
 | `fig6_key_rate` | asymptotic secret-key fraction 1 − 2h(QBER) |
+| `fig7_pred_vs_meas` | calibration-model prediction vs measured QBER |
+| `fig8_dd` | X-basis QBER: dynamical decoupling and sparse layout |
 
 ## How to cite
 
-See [`CITATION.cff`](CITATION.cff) or use GitHub's **"Cite this repository"** button.
+```bibtex
+@misc{dubaj2026bb84,
+  author    = {Dubaj, Andrzej},
+  title     = {{BB84} Quantum Key Distribution on {NISQ} Hardware: Can Device Calibration Data Predict Protocol Performance?},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.25104585},
+  url       = {https://doi.org/10.5281/zenodo.25104585}
+}
+```
+
+Software: [doi:10.5281/zenodo.25104479](https://doi.org/10.5281/zenodo.25104479).
+See also [`CITATION.cff`](CITATION.cff) or GitHub's **"Cite this repository"** button.
 
 ## License
 
